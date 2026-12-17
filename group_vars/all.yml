@@ -1,0 +1,94 @@
+---
+# ---------------------------------------------------------------------------
+# PostgreSQL
+# ---------------------------------------------------------------------------
+# Ubuntu 26.04 đã có sẵn PostgreSQL 18 trong repo chính thức.
+postgresql_version: 18
+postgresql_port: 5432
+postgresql_data_dir: "/var/lib/postgresql/{{ postgresql_version }}/main"
+postgresql_bin_dir: "/usr/lib/postgresql/{{ postgresql_version }}/bin"
+
+# Mạng được phép kết nối tới PostgreSQL (ứng dụng, HAProxy...)
+postgresql_allowed_cidrs:
+  - 10.0.0.0/24
+
+# Tham số PostgreSQL (Patroni sẽ quản lý, lưu trong DCS khi bootstrap)
+postgresql_parameters:
+  max_connections: 200
+  shared_buffers: 1GB
+  effective_cache_size: 3GB
+  maintenance_work_mem: 256MB
+  work_mem: 8MB
+  wal_level: replica
+  hot_standby: "on"
+  wal_log_hints: "on"
+  max_wal_senders: 10
+  max_replication_slots: 10
+  wal_keep_size: 1GB
+  password_encryption: scram-sha-256
+  logging_collector: "on"
+  log_directory: log
+  log_filename: postgresql-%a.log
+  log_truncate_on_rotation: "on"
+  log_min_duration_statement: 1000
+
+# ---------------------------------------------------------------------------
+# Patroni + Raft
+# ---------------------------------------------------------------------------
+patroni_cluster_name: pg-cluster
+patroni_restapi_port: 8008
+patroni_raft_port: 5010
+patroni_raft_data_dir: /var/lib/patroni/raft
+
+patroni_ttl: 30
+patroni_loop_wait: 10
+patroni_retry_timeout: 10
+patroni_maximum_lag_on_failover: 1048576
+patroni_synchronous_mode: false
+
+# Bật watchdog (softdog) để tránh split-brain khi node bị treo
+patroni_watchdog_enabled: false
+
+# ---------------------------------------------------------------------------
+# Mật khẩu: BẮT BUỘC thay đổi. Khuyến nghị để trong ansible-vault.
+#   ansible-vault encrypt_string 'MatKhauManh' --name 'patroni_superuser_password'
+# ---------------------------------------------------------------------------
+patroni_superuser_username: postgres
+patroni_superuser_password: "CHANGE_ME"
+patroni_replication_username: replicator
+patroni_replication_password: "CHANGE_ME"
+patroni_rewind_username: rewind_user
+patroni_rewind_password: "CHANGE_ME"
+patroni_restapi_username: patroni
+patroni_restapi_password: "CHANGE_ME"
+# Mã hoá traffic Raft giữa các node (để trống nếu không dùng)
+patroni_raft_password: "CHANGE_ME"
+
+# ---------------------------------------------------------------------------
+# HAProxy (định tuyến kết nối tới primary / replica)
+# ---------------------------------------------------------------------------
+haproxy_enabled: true
+haproxy_primary_port: 5000
+haproxy_replica_port: 5001
+haproxy_stats_port: 7000
+haproxy_maxconn: 1000
+
+# ---------------------------------------------------------------------------
+# Keepalived (VIP trôi giữa các node chạy HAProxy) - tuỳ chọn
+# ---------------------------------------------------------------------------
+keepalived_enabled: false
+keepalived_vip: 10.0.0.10
+keepalived_vip_cidr: 24
+keepalived_interface: "{{ ansible_default_ipv4.interface }}"
+keepalived_virtual_router_id: 51
+keepalived_auth_pass: "CHANGE_ME"
+
+# ---------------------------------------------------------------------------
+# Firewall (UFW)
+# ---------------------------------------------------------------------------
+firewall_enabled: false
+firewall_ssh_port: 22
+
+# IP mỗi node dùng để giao tiếp nội bộ cụm (mặc định lấy ansible_host,
+# vì vậy ansible_host trong inventory phải là địa chỉ IP)
+node_ip: "{{ ansible_host }}"

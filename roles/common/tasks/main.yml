@@ -1,0 +1,48 @@
+---
+- name: Cài các gói cơ bản
+  ansible.builtin.apt:
+    name:
+      - acl
+      - chrony
+      - curl
+      - ca-certificates
+      - python3
+      - jq
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Bật đồng bộ thời gian (chrony)
+  ansible.builtin.systemd_service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Khai báo các node trong /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED - pg_cluster"
+    block: |
+      {% for h in groups['pg_cluster'] %}
+      {{ hostvars[h].node_ip }} {{ h }}
+      {% endfor %}
+
+- name: Tinh chỉnh kernel cho PostgreSQL
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-postgresql.conf
+    reload: true
+  loop:
+    - { name: vm.swappiness, value: "1" }
+    - { name: vm.overcommit_memory, value: "2" }
+    - { name: vm.overcommit_ratio, value: "90" }
+    - { name: vm.dirty_background_ratio, value: "5" }
+    - { name: vm.dirty_ratio, value: "15" }
+    - { name: net.ipv4.tcp_keepalive_time, value: "60" }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Cấu hình firewall
+  ansible.builtin.import_tasks: firewall.yml
+  when: firewall_enabled | bool

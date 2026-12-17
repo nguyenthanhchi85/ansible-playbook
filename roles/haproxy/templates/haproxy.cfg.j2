@@ -1,0 +1,44 @@
+# {{ ansible_managed }}
+global
+    log /dev/log local0
+    maxconn {{ haproxy_maxconn }}
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    retries 2
+    timeout connect 4s
+    timeout client 30m
+    timeout server 30m
+    timeout check 5s
+
+listen stats
+    mode http
+    bind *:{{ haproxy_stats_port }}
+    stats enable
+    stats uri /
+
+# Đọc/ghi: chỉ chuyển tới node đang là primary (Patroni trả 200 ở /primary)
+listen primary
+    bind *:{{ haproxy_primary_port }}
+    option httpchk OPTIONS /primary
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in groups['pg_cluster'] %}
+    server {{ h }} {{ hostvars[h].node_ip }}:{{ postgresql_port }} maxconn {{ haproxy_maxconn }} check port {{ patroni_restapi_port }}
+{% endfor %}
+
+# Chỉ đọc: cân bằng tải giữa các replica
+listen replicas
+    bind *:{{ haproxy_replica_port }}
+    balance roundrobin
+    option httpchk OPTIONS /replica
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in groups['pg_cluster'] %}
+    server {{ h }} {{ hostvars[h].node_ip }}:{{ postgresql_port }} maxconn {{ haproxy_maxconn }} check port {{ patroni_restapi_port }}
+{% endfor %}

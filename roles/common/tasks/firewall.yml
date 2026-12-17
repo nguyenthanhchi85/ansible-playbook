@@ -1,0 +1,43 @@
+---
+- name: Cài UFW
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+- name: Cho phép SSH
+  community.general.ufw:
+    rule: allow
+    port: "{{ firewall_ssh_port | string }}"
+    proto: tcp
+
+- name: Cho phép các node trong cụm giao tiếp (PostgreSQL, Patroni API, Raft)
+  community.general.ufw:
+    rule: allow
+    src: "{{ item.0 }}"
+    port: "{{ item.1 | string }}"
+    proto: tcp
+  loop: "{{ groups['pg_cluster'] | map('extract', hostvars, 'node_ip') | product([postgresql_port, patroni_restapi_port, patroni_raft_port]) | list }}"
+
+- name: Cho phép mạng ứng dụng truy cập PostgreSQL / HAProxy
+  community.general.ufw:
+    rule: allow
+    src: "{{ item.0 }}"
+    port: "{{ item.1 | string }}"
+    proto: tcp
+  loop: "{{ postgresql_allowed_cidrs | product(_app_ports) | list }}"
+  vars:
+    _app_ports: "{{ [postgresql_port] + ([haproxy_primary_port, haproxy_replica_port, haproxy_stats_port] if haproxy_enabled | bool else []) }}"
+
+- name: Cho phép VRRP giữa các node (keepalived)
+  community.general.ufw:
+    rule: allow
+    src: "{{ item }}"
+    proto: vrrp
+  loop: "{{ groups['pg_cluster'] | map('extract', hostvars, 'node_ip') | list }}"
+  when: keepalived_enabled | bool
+
+- name: Bật UFW, chặn mặc định chiều vào
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming

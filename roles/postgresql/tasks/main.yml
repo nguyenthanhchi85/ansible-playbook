@@ -1,0 +1,55 @@
+---
+- name: Tạo thư mục cấu hình postgresql-common
+  ansible.builtin.file:
+    path: /etc/postgresql-common
+    state: directory
+    mode: "0755"
+
+# Phải đặt trước khi cài gói, để apt không tự tạo cluster "main"
+# (Patroni sẽ tự initdb và quản lý PostgreSQL)
+- name: Không tự tạo cluster mặc định khi cài PostgreSQL
+  ansible.builtin.copy:
+    dest: /etc/postgresql-common/createcluster.conf
+    content: |
+      # Managed by Ansible - Patroni quản lý cluster
+      create_main_cluster = false
+    mode: "0644"
+
+- name: Cài PostgreSQL {{ postgresql_version }}
+  ansible.builtin.apt:
+    name:
+      - "postgresql-{{ postgresql_version }}"
+      - "postgresql-client-{{ postgresql_version }}"
+      - postgresql-contrib
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Kiểm tra cluster do apt tạo sẵn (nếu có)
+  ansible.builtin.command: pg_lsclusters --no-header
+  register: postgresql_existing_clusters
+  changed_when: false
+
+- name: Dừng nếu đã có cluster do postgresql-common quản lý
+  ansible.builtin.assert:
+    that: postgresql_existing_clusters.stdout | trim | length == 0
+    fail_msg: >-
+      Đã có cluster PostgreSQL do postgresql-common tạo
+      ({{ postgresql_existing_clusters.stdout | trim }}). Hãy xoá nó
+      (pg_dropcluster --stop {{ postgresql_version }} main) nếu không có dữ liệu,
+      rồi chạy lại playbook.
+
+- name: Tắt service postgresql mặc định (Patroni sẽ khởi động PostgreSQL)
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: stopped
+    enabled: false
+    masked: true
+
+- name: Tạo thư mục cha của data_dir
+  ansible.builtin.file:
+    path: "{{ postgresql_data_dir | dirname }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0700"

@@ -1,0 +1,99 @@
+---
+- name: Cài Patroni và thư viện Raft (pysyncobj)
+  ansible.builtin.apt:
+    name:
+      - patroni
+      - python3-pysyncobj
+      - python3-psycopg2
+      - python3-cryptography   # cần cho mã hoá traffic Raft (raft.password)
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Tạo thư mục dữ liệu Raft
+  ansible.builtin.file:
+    path: "{{ patroni_raft_data_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0700"
+
+- name: Tạo thư mục cấu hình Patroni
+  ansible.builtin.file:
+    path: /etc/patroni
+    state: directory
+    owner: root
+    group: postgres
+    mode: "0750"
+
+- name: Ghi cấu hình Patroni
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: /etc/patroni/config.yml
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  notify: Reload patroni
+
+- name: Cấu hình watchdog
+  ansible.builtin.import_tasks: watchdog.yml
+  when: patroni_watchdog_enabled | bool
+
+- name: Cho phép patronictl dùng sẵn file cấu hình
+  ansible.builtin.copy:
+    dest: /etc/profile.d/patronictl.sh
+    content: |
+      export PATRONICTL_CONFIG_FILE=/etc/patroni/config.yml
+    mode: "0644"
+
+# Raft cần quorum (2/3 node) mới bầu được leader, nên phải khởi động
+# Patroni trên tất cả node cùng lúc (không dùng serial).
+- name: Khởi động và bật Patroni
+  ansible.builtin.systemd_service:
+    name: patroni
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Áp dụng thay đổi cấu hình trước khi kiểm tra cụm
+  ansible.builtin.meta: flush_handlers
+
+- name: Chờ REST API Patroni sẵn sàng
+  ansible.builtin.wait_for:
+    host: "{{ node_ip }}"
+    port: "{{ patroni_restapi_port }}"
+    timeout: 120
+
+- name: Chờ cụm có leader
+  ansible.builtin.uri:
+    url: "http://{{ node_ip }}:{{ patroni_restapi_port }}/cluster"
+    return_content: true
+  register: patroni_cluster_state
+  until: >-
+    patroni_cluster_state.json is defined and
+    (patroni_cluster_state.json.members | selectattr('role', 'equalto', 'leader') | list | length) == 1
+  retries: 30
+  delay: 10
+  run_once: true
+
+- name: Chờ PostgreSQL trên từng node chạy (primary hoặc replica streaming)
+  ansible.builtin.uri:
+    url: "http://{{ node_ip }}:{{ patroni_restapi_port }}/health"
+    status_code: 200
+  register: patroni_node_health
+  until: patroni_node_health.status == 200
+  retries: 60
+  delay: 10
+
+- name: Lấy trạng thái cụm
+  ansible.builtin.command: patronictl -c /etc/patroni/config.yml list
+  become: true
+  become_user: postgres
+  register: patroni_list_output
+  changed_when: false
+  run_once: true
+
+- name: Hiển thị trạng thái cụm
+  ansible.builtin.debug:
+    msg: "{{ patroni_list_output.stdout_lines }}"
+  run_once: true

@@ -1,0 +1,43 @@
+---
+- name: Cài đặt cụm PostgreSQL 3 node với Patroni (Raft)
+  hosts: pg_cluster
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Kiểm tra hệ điều hành là Ubuntu 26.04
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version is version('26.04', '>=')
+        fail_msg: "Playbook này dành cho Ubuntu 26.04 (hiện tại: {{ ansible_distribution }} {{ ansible_distribution_version }})"
+
+    - name: Kiểm tra số node trong cụm là số lẻ và >= 3
+      ansible.builtin.assert:
+        that:
+          - groups['pg_cluster'] | length >= 3
+          - groups['pg_cluster'] | length is odd
+        fail_msg: "Raft cần số node lẻ và tối thiểu 3 node để có quorum"
+      run_once: true
+
+    - name: Kiểm tra mật khẩu đã được thay đổi
+      ansible.builtin.assert:
+        that:
+          - patroni_superuser_password != "CHANGE_ME"
+          - patroni_replication_password != "CHANGE_ME"
+          - patroni_rewind_password != "CHANGE_ME"
+          - patroni_restapi_password != "CHANGE_ME"
+          - patroni_raft_password != "CHANGE_ME"
+          - not keepalived_enabled or keepalived_auth_pass != "CHANGE_ME"
+        fail_msg: "Hãy đặt mật khẩu trong group_vars (khuyến nghị dùng ansible-vault)"
+        quiet: true
+      run_once: true
+
+  roles:
+    - role: common
+    - role: postgresql
+    - role: patroni
+    - role: haproxy
+      when: haproxy_enabled | bool
+    - role: keepalived
+      when: keepalived_enabled | bool

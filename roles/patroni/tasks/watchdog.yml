@@ -1,0 +1,25 @@
+---
+- name: Nạp module softdog khi khởi động
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/softdog.conf
+    content: "softdog\n"
+    mode: "0644"
+
+- name: Nạp module softdog ngay
+  community.general.modprobe:
+    name: softdog
+    state: present
+
+- name: Cấp quyền /dev/watchdog cho user postgres
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/99-patroni-watchdog.rules
+    content: |
+      KERNEL=="watchdog", OWNER="postgres", GROUP="postgres", MODE="0600"
+    mode: "0644"
+  notify: Apply udev rules
+
+- name: Đặt quyền /dev/watchdog ngay
+  ansible.builtin.file:
+    path: /dev/watchdog
+    owner: postgres
+    group: postgres
