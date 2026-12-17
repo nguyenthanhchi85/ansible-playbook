@@ -1,2 +1,6 @@
 *.retry
 .vault_pass
+.ansible/
+.cache/
+oracle-rac/media/*
+!oracle-rac/media/.gitkeep
