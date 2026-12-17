@@ -45,7 +45,7 @@ Storage dùng **ASM** (disk dùng chung được map bằng udev). Mọi bước
 | `site.yml` | Playbook chính, chạy lần lượt các bước bên dưới |
 | `roles/os_prep` | Hostname, `/etc/hosts`, gói, user/group, sysctl, limits, chrony, tắt firewalld/avahi/THP, SELinux, thư mục |
 | `roles/ssh_equivalence` | SSH không mật khẩu giữa 2 node cho `grid` và `oracle`, wrapper `scp -T` |
-| `roles/asm_disks` | Lấy `ID_SERIAL` của disk, ghi udev rule thành `/dev/oracleasm/disks/<NAME>` |
+| `roles/asm_disks` | Lấy `ID_SERIAL`/WWID của disk, cấu hình multipath (tuỳ chọn), ghi udev rule thành `/dev/oracleasm/disks/<NAME>` |
 | `roles/grid_install` | Giải nén Grid, cvuqdisk, cluvfy, `gridSetup.sh -silent` |
 | `roles/grid_root` | `orainstRoot.sh`, `root.sh`: lần lượt node 1 rồi node 2 |
 | `roles/grid_config` | `-executeConfigTools`, tạo disk group bằng `asmca` |
@@ -77,11 +77,36 @@ Storage dùng **ASM** (disk dùng chung được map bằng udev). Mọi bước
 
 Tổng thời gian khoảng 1,5 đến 3 giờ, tuỳ phần cứng.
 
+## SAN có multipath
+
+Mặc định udev rule match thẳng các thiết bị `sdX`/`vdX`/`nvmeX` theo `ID_SERIAL`. Cách này phù hợp với VM và disk chỉ có một đường.
+Với LUN trên SAN có nhiều đường, mỗi LUN hiện thành nhiều `sdX`. Khi đó phải bật multipath để ASM ghi qua device `dm-multipath`:
+
+```yaml
+asm_use_multipath: true
+asm_multipath_manage_conf: true    # Ansible ghi /etc/multipath.conf
+asm_multipath_min_paths: 2         # lab 1 đường thì đặt 1
+asm_disks:
+  - { name: CRS1, device: /dev/sdb }                       # một đường bất kỳ của LUN
+  - { name: DATA1, device: /dev/mapper/mpathc }            # hoặc map multipath có sẵn
+  - { name: FRA1, serial: 3600a0980383030523424457a4a695a43 }  # hoặc khai báo thẳng WWID
+```
+
+Khi bật multipath, playbook sẽ:
+1. Cài `device-mapper-multipath`.
+2. Ghi `/etc/multipath.conf`: chỉ multipath các WWID của ASM (blacklist mọi WWID khác), đặt alias `asm_<tên>`. Có thể chèn thêm cấu hình theo khuyến nghị của hãng SAN qua `asm_multipath_extra_conf`.
+3. Kiểm tra trên **cả 2 node** rằng mỗi LUN có map multipath với ít nhất `asm_multipath_min_paths` đường `active ready running`.
+4. Ghi udev rule match `KERNEL=="dm-*", ENV{DM_UUID}=="mpath-<WWID>"`. ASM chỉ thấy device multipath, không thấy các đường `sdX` bên dưới.
+
+> Nếu máy đã dùng multipath cho các LUN khác (ví dụ boot from SAN), hãy đặt `asm_multipath_manage_conf: false` và tự thêm các LUN ASM vào `multipath.conf` hiện có. Nếu để Ansible ghi đè file, blacklist sẽ loại bỏ multipath của các LUN đó.
+
 ## Kiểm tra sau khi cài
 
 ```bash
 su - grid   -c "crsctl stat res -t"
 su - grid   -c "asmcmd lsdg"
+multipath -ll                            # khi asm_use_multipath: true
+ls -l /dev/oracleasm/disks/
 su - oracle -c "srvctl status database -db ORCL -verbose"
 su - oracle -c "sqlplus / as sysdba"     # SQL> select inst_id, instance_name, status from gv\$instance;
 ```

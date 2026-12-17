@@ -87,6 +87,37 @@ asm_disks:
   - { name: DATA1, device: /dev/sde }
   - { name: FRA1, device: /dev/sdf }
 
+# ---------------------------------------------------------------------------
+# Multipath (SAN có nhiều đường tới cùng một LUN)
+# ---------------------------------------------------------------------------
+# true: udev rule trỏ vào device dm-multipath (DM_UUID=mpath-<WWID>) thay vì sdX.
+# "serial" của disk lúc này chính là WWID của LUN. "device" có thể là một
+# đường sdX bất kỳ hoặc /dev/mapper/<tên> nếu multipath đã chạy sẵn.
+asm_use_multipath: false
+# true: Ansible ghi /etc/multipath.conf, chỉ multipath các LUN ASM
+# (blacklist mọi WWID khác). Đặt false nếu bạn tự quản lý multipath.conf;
+# khi đó cần đảm bảo các LUN ASM đã có map multipath trên cả 2 node.
+asm_multipath_manage_conf: true
+# Số đường tối thiểu mỗi LUN phải có (lab 1 đường thì đặt 1)
+asm_multipath_min_paths: 2
+# Cấu hình thêm theo khuyến nghị của hãng SAN, chèn nguyên văn vào cuối multipath.conf
+# Ví dụ:
+# asm_multipath_extra_conf: |
+#   devices {
+#       device {
+#           vendor "PURE"
+#           product "FlashArray"
+#           path_grouping_policy group_by_prio
+#           path_selector "service-time 0"
+#           hardware_handler "1 alua"
+#           prio alua
+#           failback immediate
+#           fast_io_fail_tmo 10
+#           no_path_retry 0
+#       }
+#   }
+asm_multipath_extra_conf: ""
+
 # Xoá header 100MB đầu của các disk ASM trước khi cài Grid (CẨN THẬN: mất dữ liệu)
 asm_wipe_disks: false
 

@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+# Chỉ tạo map multipath cho các LUN dùng cho Oracle ASM.
+
+defaults {
+    user_friendly_names no
+    find_multipaths     no
+}
+
+blacklist {
+    wwid ".*"
+}
+
+blacklist_exceptions {
+{% for d in asm_disks_resolved %}
+    wwid "{{ d.serial }}"
+{% endfor %}
+}
+
+multipaths {
+{% for d in asm_disks_resolved %}
+    multipath {
+        wwid  "{{ d.serial }}"
+        alias asm_{{ d.name | lower }}
+    }
+{% endfor %}
+}
+{% if asm_multipath_extra_conf | length > 0 %}
+
+{{ asm_multipath_extra_conf }}
+{% endif %}

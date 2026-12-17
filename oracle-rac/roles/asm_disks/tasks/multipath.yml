@@ -1,0 +1,48 @@
+---
+- name: Cài device-mapper-multipath
+  ansible.builtin.dnf:
+    name: device-mapper-multipath
+    state: present
+
+- name: Ghi /etc/multipath.conf (chỉ multipath các LUN ASM)
+  ansible.builtin.template:
+    src: multipath.conf.j2
+    dest: /etc/multipath.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  when: asm_multipath_manage_conf | bool
+  notify: Reload multipath
+
+- name: Bật multipathd
+  ansible.builtin.systemd_service:
+    name: multipathd
+    state: started
+    enabled: true
+
+- name: Áp dụng cấu hình multipath ngay
+  ansible.builtin.meta: flush_handlers
+
+- name: Lấy thông tin map multipath của từng LUN ASM
+  ansible.builtin.command: "multipath -ll {{ item.serial }}"
+  register: asm_disks_mpath_ll
+  changed_when: false
+  failed_when: false
+  loop: "{{ asm_disks_resolved }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.serial }})"
+
+- name: Kiểm tra mỗi LUN có map multipath với đủ số đường active
+  ansible.builtin.assert:
+    that:
+      - item.stdout | length > 0
+      - (item.stdout | regex_findall('\\sactive ready running') | length) >= asm_multipath_min_paths | int
+    fail_msg: >-
+      LUN {{ item.item.name }} (WWID {{ item.item.serial }}) trên {{ inventory_hostname }}
+      chưa có map multipath hoặc có ít hơn {{ asm_multipath_min_paths }} đường active.
+      Kiểm tra zoning/mapping SAN và lệnh "multipath -ll".
+    quiet: true
+  loop: "{{ asm_disks_mpath_ll.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"

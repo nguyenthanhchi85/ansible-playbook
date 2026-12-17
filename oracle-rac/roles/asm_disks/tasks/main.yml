@@ -1,7 +1,8 @@
 ---
-# Map disk dùng chung thành /dev/oracleasm/disks/<NAME> bằng udev (theo ID_SERIAL),
-# owner grid:asmadmin, giống nhau trên cả 2 node.
-- name: Lấy ID_SERIAL của disk trên node 1 (với disk khai báo "device")
+# Map disk dùng chung thành /dev/oracleasm/disks/<NAME> bằng udev, owner grid:asmadmin,
+# giống nhau trên cả 2 node. Không multipath: match sdX theo ID_SERIAL.
+# Có multipath: match dm-X theo DM_UUID=mpath-<WWID>.
+- name: Lấy ID_SERIAL / WWID của disk trên node 1 (với disk khai báo "device")
   ansible.builtin.command: "udevadm info --query=property --name={{ item.device }}"
   register: asm_disks_udev_info
   changed_when: false
@@ -19,7 +20,10 @@
   ansible.builtin.set_fact:
     asm_disks_resolved: "{{ asm_disks_resolved + [{'name': item.item.name, 'serial': asm_disks_serial}] }}"
   vars:
-    asm_disks_serial: "{{ item.stdout_lines | select('match', '^ID_SERIAL=') | first | default('') | regex_replace('^ID_SERIAL=', '') }}"
+    # Nếu "device" đã là map multipath thì lấy WWID từ DM_UUID, ngược lại lấy ID_SERIAL
+    asm_disks_dm_uuid: "{{ item.stdout_lines | select('match', '^DM_UUID=mpath-') | first | default('') | regex_replace('^DM_UUID=mpath-', '') }}"
+    asm_disks_id_serial: "{{ item.stdout_lines | select('match', '^ID_SERIAL=') | first | default('') | regex_replace('^ID_SERIAL=', '') }}"
+    asm_disks_serial: "{{ asm_disks_dm_uuid if asm_disks_dm_uuid | length > 0 else asm_disks_id_serial }}"
   loop: "{{ asm_disks_udev_info.results }}"
   loop_control:
     label: "{{ item.item.name }}"
@@ -31,6 +35,10 @@
   loop: "{{ asm_disks_resolved }}"
   loop_control:
     label: "{{ item.name }}"
+
+- name: Cấu hình multipath
+  ansible.builtin.include_tasks: multipath.yml
+  when: asm_use_multipath | bool
 
 - name: Ghi udev rule cho ASM disk
   ansible.builtin.template:

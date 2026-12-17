@@ -5,3 +5,16 @@
     udevadm trigger --type=devices --action=change
     udevadm settle
   changed_when: true
+
+- name: Reload multipathd
+  ansible.builtin.systemd_service:
+    name: multipathd
+    state: reloaded
+  listen: Reload multipath
+
+- name: Nạp lại map multipath
+  ansible.builtin.shell: |
+    multipath -r
+    udevadm settle
+  changed_when: true
+  listen: Reload multipath
