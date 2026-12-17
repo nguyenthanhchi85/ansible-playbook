@@ -1,0 +1,107 @@
+---
+# Oracle RAC 19c, 2 node, ASM (udev), cài silent bằng response file.
+# Thứ tự: chuẩn bị OS -> Grid Infrastructure -> root scripts -> ASM disk group
+#          -> Database software -> root.sh -> dbca
+
+- name: Kiểm tra đầu vào
+  hosts: rac
+  gather_facts: true
+  tasks:
+    - name: Kiểm tra hệ điều hành Oracle Linux / RHEL 8
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "RedHat"
+          - ansible_distribution_major_version == "8"
+        fail_msg: "Playbook hỗ trợ Oracle Linux 8 / RHEL 8 (hiện tại {{ ansible_distribution }} {{ ansible_distribution_version }})"
+
+    - name: Kiểm tra cụm có đúng 2 node
+      ansible.builtin.assert:
+        that: groups['rac'] | length == 2
+        fail_msg: "Nhóm rac phải có đúng 2 node"
+      run_once: true
+
+    - name: Kiểm tra RAM >= 8GB
+      ansible.builtin.assert:
+        that: ansible_memtotal_mb >= 7800
+        fail_msg: "Grid Infrastructure 19c cần tối thiểu 8GB RAM ({{ ansible_memtotal_mb }}MB)"
+
+    - name: Kiểm tra card mạng public/private tồn tại
+      ansible.builtin.assert:
+        that:
+          - public_interface in ansible_interfaces
+          - private_interface in ansible_interfaces
+        fail_msg: "Không thấy {{ public_interface }} hoặc {{ private_interface }} trên {{ inventory_hostname }}"
+
+    - name: Kiểm tra mật khẩu đã được thay đổi
+      ansible.builtin.assert:
+        that:
+          - item is match('^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{8,30}$')
+        fail_msg: "Mật khẩu chưa đổi hoặc chưa đủ mạnh (>= 8 ký tự, có hoa, thường, số)"
+        quiet: true
+      loop:
+        - "{{ asm_sys_password }}"
+        - "{{ asm_monitor_password }}"
+        - "{{ db_sys_password }}"
+        - "{{ db_system_password }}"
+        - "{{ db_pdbadmin_password }}"
+      loop_control:
+        label: "***"
+      no_log: true
+      run_once: true
+
+- name: Chuẩn bị OS, user, SSH và ASM disk
+  hosts: rac
+  gather_facts: true
+  roles:
+    - os_prep
+    - ssh_equivalence
+    - asm_disks
+
+- name: Cài Grid Infrastructure (silent)
+  hosts: rac
+  gather_facts: true
+  roles:
+    - grid_install
+
+- name: Chạy root scripts của Grid lần lượt từng node
+  hosts: rac
+  serial: 1
+  order: inventory
+  gather_facts: false
+  roles:
+    - grid_root
+
+- name: Cấu hình Grid (config tools) và tạo ASM disk group
+  hosts: rac[0]
+  gather_facts: false
+  roles:
+    - grid_config
+
+- name: Cài Oracle Database software (silent)
+  hosts: rac[0]
+  gather_facts: false
+  roles:
+    - db_install
+
+- name: Chạy root.sh của Database home lần lượt từng node
+  hosts: rac
+  serial: 1
+  order: inventory
+  gather_facts: false
+  roles:
+    - db_root
+
+- name: Tạo database RAC bằng dbca (silent)
+  hosts: rac[0]
+  gather_facts: false
+  roles:
+    - role: dbca
+      when: db_create | bool
+
+- name: Dọn dẹp
+  hosts: rac
+  gather_facts: false
+  tasks:
+    - name: Khôi phục /usr/bin/scp gốc
+      ansible.builtin.import_tasks: roles/ssh_equivalence/tasks/scp_restore.yml
+      when: oracle_scp_workaround | bool

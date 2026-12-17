@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+{% for d in asm_disks_resolved %}
+KERNEL=="sd*|vd*|xvd*|nvme*", ENV{DEVTYPE}=="disk", ENV{ID_SERIAL}=="{{ d.serial }}", SYMLINK+="oracleasm/disks/{{ d.name }}", OWNER="{{ grid_user }}", GROUP="asmadmin", MODE="0660"
+{% endfor %}

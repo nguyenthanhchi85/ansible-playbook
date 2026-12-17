@@ -1,0 +1,4 @@
+---
+# Playbook chạy với strategy mặc định (linear), run_once hoạt động đúng.
+skip_list:
+  - run-once[task]

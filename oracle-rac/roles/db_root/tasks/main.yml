@@ -1,0 +1,20 @@
+---
+# Chạy với serial: 1 -> lần lượt từng node
+- name: Kiểm tra root.sh của DB home đã chạy chưa
+  ansible.builtin.stat:
+    path: "{{ db_home }}/.ansible_root_done"
+  register: db_root_marker
+
+- name: Chạy root.sh của DB home
+  ansible.builtin.command: "{{ db_home }}/root.sh"
+  register: db_root_sh
+  when: not db_root_marker.stat.exists
+  changed_when: true
+
+- name: Đánh dấu root.sh đã chạy
+  ansible.builtin.copy:
+    dest: "{{ db_home }}/.ansible_root_done"
+    content: "root.sh executed by Ansible\n"
+    owner: root
+    group: root
+    mode: "0644"

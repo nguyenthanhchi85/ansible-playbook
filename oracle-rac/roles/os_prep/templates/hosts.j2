@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
+::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
+
+# Public
+{% for h in groups['rac'] %}
+{{ hostvars[h].public_ip }}  {{ h }}.{{ rac_domain }}  {{ h }}
+{% endfor %}
+
+# Private (interconnect)
+{% for h in groups['rac'] %}
+{{ hostvars[h].private_ip }}  {{ h }}-priv.{{ rac_domain }}  {{ h }}-priv
+{% endfor %}
+
+# VIP
+{% for h in groups['rac'] %}
+{{ hostvars[h].vip_ip }}  {{ h }}-vip.{{ rac_domain }}  {{ h }}-vip
+{% endfor %}
+{% if scan_in_etc_hosts | bool %}
+
+# SCAN (chỉ 1 IP; nên dùng DNS với 3 IP)
+{{ scan_ips[0] }}  {{ scan_name }}.{{ rac_domain }}  {{ scan_name }}
+{% endif %}

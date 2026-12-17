@@ -1,0 +1,7 @@
+---
+- name: Reload udev
+  ansible.builtin.shell: |
+    udevadm control --reload-rules
+    udevadm trigger --type=devices --action=change
+    udevadm settle
+  changed_when: true

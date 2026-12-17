@@ -1,0 +1,88 @@
+---
+- name: Kiểm tra config tools của Grid đã chạy chưa
+  ansible.builtin.stat:
+    path: "{{ grid_base }}/.ansible_configtools_done"
+  register: grid_config_configtools_marker
+
+- name: Chạy gridSetup.sh -executeConfigTools
+  ansible.builtin.command: >
+    {{ grid_home }}/gridSetup.sh -silent -executeConfigTools
+    -responseFile {{ oracle_stage_dir }}/gridsetup.rsp
+  become: true
+  become_user: "{{ grid_user }}"
+  environment: "{{ oracle_install_env }}"
+  register: grid_config_configtools
+  when: not grid_config_configtools_marker.stat.exists
+  changed_when: true
+  # Bước cluvfy sau cài hay báo lỗi khi SCAN nằm trong /etc/hosts; kiểm tra thật ở dưới.
+  failed_when: false
+  async: 3600
+  poll: 30
+
+- name: Kết quả config tools
+  ansible.builtin.debug:
+    msg: "executeConfigTools rc={{ grid_config_configtools.rc | default('?') }}: {{ grid_config_configtools.stdout_lines | default([]) | last | default('') }}"
+  when: grid_config_configtools.rc is defined
+
+- name: Kiểm tra Clusterware trên toàn cụm
+  ansible.builtin.command: "{{ grid_home }}/bin/crsctl check cluster -all"
+  become: true
+  become_user: "{{ grid_user }}"
+  register: grid_config_cluster_check
+  changed_when: false
+  failed_when: grid_config_cluster_check.rc != 0 or grid_config_cluster_check.stdout is search('CRS-4535|CRS-4530|CRS-4534')
+
+- name: Đánh dấu config tools đã chạy
+  ansible.builtin.file:
+    path: "{{ grid_base }}/.ansible_configtools_done"
+    state: touch
+    owner: "{{ grid_user }}"
+    group: oinstall
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Lấy danh sách disk group hiện có
+  ansible.builtin.command: "{{ grid_home }}/bin/asmcmd lsdg --suppressheader"
+  become: true
+  become_user: "{{ grid_user }}"
+  environment:
+    ORACLE_HOME: "{{ grid_home }}"
+    ORACLE_SID: "+ASM1"
+  register: grid_config_lsdg
+  changed_when: false
+
+- name: Tạo disk group bằng asmca -silent
+  ansible.builtin.command: >
+    {{ grid_home }}/bin/asmca -silent -createDiskGroup
+    -diskGroupName {{ item.name }}
+    -disk '{{ item.disks | map('regex_replace', '^', asm_disk_dir ~ '/') | join(',') }}'
+    -redundancy {{ item.redundancy }}
+    -au_size {{ item.au_size }}
+    -compatible.asm {{ asm_compatible }}
+    -compatible.rdbms {{ asm_compatible }}
+  become: true
+  become_user: "{{ grid_user }}"
+  environment:
+    ORACLE_HOME: "{{ grid_home }}"
+  loop: "{{ asm_extra_diskgroups }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not (grid_config_lsdg.stdout is search('\\s' ~ item.name ~ '/\\s*$', multiline=True))
+  changed_when: true
+
+- name: Xoá response file Grid (chứa mật khẩu)
+  ansible.builtin.file:
+    path: "{{ oracle_stage_dir }}/gridsetup.rsp"
+    state: absent
+
+- name: Trạng thái tài nguyên Clusterware
+  ansible.builtin.command: "{{ grid_home }}/bin/crsctl stat res -t"
+  become: true
+  become_user: "{{ grid_user }}"
+  register: grid_config_res
+  changed_when: false
+
+- name: Hiển thị trạng thái cụm
+  ansible.builtin.debug:
+    var: grid_config_res.stdout_lines

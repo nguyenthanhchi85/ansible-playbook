@@ -1,0 +1,63 @@
+---
+- name: Kiểm tra DB home đã có trong oraInventory chưa
+  ansible.builtin.command: grep -q 'LOC="{{ db_home }}"' {{ oracle_inventory }}/ContentsXML/inventory.xml
+  register: db_install_in_inventory
+  changed_when: false
+  failed_when: false
+
+- name: Cài Database software
+  when: db_install_in_inventory.rc != 0
+  block:
+    - name: Copy bộ cài Database từ máy điều khiển
+      ansible.builtin.copy:
+        src: "{{ oracle_media_local_dir }}/{{ db_zip }}"
+        dest: "{{ oracle_stage_dir }}/{{ db_zip }}"
+        owner: "{{ oracle_user }}"
+        group: oinstall
+        mode: "0644"
+      when: oracle_media_copy_from_controller | bool
+
+    - name: Giải nén Database vào DB home (image-based install)
+      ansible.builtin.unarchive:
+        src: "{{ oracle_stage_dir }}/{{ db_zip }}"
+        dest: "{{ db_home }}"
+        remote_src: true
+        creates: "{{ db_home }}/runInstaller"
+      become: true
+      become_user: "{{ oracle_user }}"
+
+    - name: Cập nhật OPatch trong DB home
+      ansible.builtin.shell: |
+        set -e
+        rm -rf {{ db_home }}/OPatch
+        unzip -q -o {{ oracle_stage_dir }}/{{ opatch_zip }} -d {{ db_home }}
+      become: true
+      become_user: "{{ oracle_user }}"
+      changed_when: true
+      when: opatch_zip | length > 0
+
+    - name: Ghi response file cài Database
+      ansible.builtin.template:
+        src: db_install.rsp.j2
+        dest: "{{ oracle_stage_dir }}/db_install.rsp"
+        owner: "{{ oracle_user }}"
+        group: oinstall
+        mode: "0600"
+
+    - name: Chạy runInstaller -silent (cài lên cả 2 node)
+      ansible.builtin.command: >
+        {{ db_home }}/runInstaller -silent -ignorePrereqFailure -waitforcompletion
+        -responseFile {{ oracle_stage_dir }}/db_install.rsp {{ ru_apply_arg }}
+      become: true
+      become_user: "{{ oracle_user }}"
+      environment: "{{ oracle_install_env }}"
+      register: db_install_runinstaller
+      changed_when: true
+      # 6 = thành công nhưng có cảnh báo prereq
+      failed_when: db_install_runinstaller.rc not in [0, 6]
+      async: "{{ oracle_install_timeout }}"
+      poll: 30
+
+    - name: Kết quả runInstaller
+      ansible.builtin.debug:
+        var: db_install_runinstaller.stdout_lines

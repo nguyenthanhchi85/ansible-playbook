@@ -1,0 +1,61 @@
+---
+- name: Kiểm tra database đã đăng ký với Clusterware chưa
+  ansible.builtin.command: "{{ db_home }}/bin/srvctl config database -db {{ db_name }}"
+  become: true
+  become_user: "{{ oracle_user }}"
+  environment:
+    ORACLE_HOME: "{{ db_home }}"
+  register: dbca_db_exists
+  changed_when: false
+  failed_when: false
+
+- name: Tạo database
+  when: dbca_db_exists.rc != 0
+  block:
+    - name: Ghi response file dbca
+      ansible.builtin.template:
+        src: dbca.rsp.j2
+        dest: "{{ oracle_stage_dir }}/dbca.rsp"
+        owner: "{{ oracle_user }}"
+        group: oinstall
+        mode: "0600"
+      no_log: true
+
+    - name: Chạy dbca -silent -createDatabase (mất 30-90 phút)
+      ansible.builtin.command: >
+        {{ db_home }}/bin/dbca -silent -createDatabase
+        -responseFile {{ oracle_stage_dir }}/dbca.rsp
+        -enableArchive {{ db_archivelog | bool | lower }}
+        -ignorePreReqs
+      become: true
+      become_user: "{{ oracle_user }}"
+      environment:
+        ORACLE_HOME: "{{ db_home }}"
+        ORACLE_BASE: "{{ oracle_base }}"
+      register: dbca_create
+      changed_when: true
+      async: "{{ oracle_install_timeout }}"
+      poll: 30
+
+    - name: Kết quả dbca
+      ansible.builtin.debug:
+        var: dbca_create.stdout_lines
+
+  always:
+    - name: Xoá response file dbca (chứa mật khẩu)
+      ansible.builtin.file:
+        path: "{{ oracle_stage_dir }}/dbca.rsp"
+        state: absent
+
+- name: Trạng thái database
+  ansible.builtin.command: "{{ db_home }}/bin/srvctl status database -db {{ db_name }} -verbose"
+  become: true
+  become_user: "{{ oracle_user }}"
+  environment:
+    ORACLE_HOME: "{{ db_home }}"
+  register: dbca_status
+  changed_when: false
+
+- name: Hiển thị trạng thái database
+  ansible.builtin.debug:
+    var: dbca_status.stdout_lines

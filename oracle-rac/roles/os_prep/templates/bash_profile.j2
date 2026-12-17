@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+if [ -f ~/.bashrc ]; then
+  . ~/.bashrc
+fi
+
+umask 022
+export ORACLE_BASE={{ item.base }}
+export ORACLE_HOME={{ item.home }}
+export ORACLE_SID={{ item.sid }}
+export PATH=$ORACLE_HOME/bin:$ORACLE_HOME/OPatch:/usr/sbin:$PATH
+export LD_LIBRARY_PATH=$ORACLE_HOME/lib:/lib:/usr/lib
+export TMP=/tmp
+export TMPDIR=$TMP
+{% if oracle_cv_assume_distid | length > 0 %}
+export CV_ASSUME_DISTID={{ oracle_cv_assume_distid }}
+{% endif %}

@@ -1,0 +1,21 @@
+---
+- name: Kiểm tra scp đã được thay chưa
+  ansible.builtin.stat:
+    path: /usr/bin/scp.orig
+  register: ssh_equivalence_scp_orig
+
+- name: Giữ bản scp gốc
+  ansible.builtin.command: mv /usr/bin/scp /usr/bin/scp.orig
+  when: not ssh_equivalence_scp_orig.stat.exists
+  changed_when: true
+
+- name: Tạo wrapper /usr/bin/scp
+  ansible.builtin.copy:
+    dest: /usr/bin/scp
+    content: |
+      #!/bin/sh
+      # Tạm thời do Ansible tạo cho installer Oracle 19c (Doc ID 2555697.1)
+      exec /usr/bin/scp.orig -T "$@"
+    owner: root
+    group: root
+    mode: "0755"

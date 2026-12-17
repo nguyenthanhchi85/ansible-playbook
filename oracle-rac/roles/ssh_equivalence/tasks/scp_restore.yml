@@ -1,0 +1,10 @@
+---
+- name: Kiểm tra bản scp gốc
+  ansible.builtin.stat:
+    path: /usr/bin/scp.orig
+  register: ssh_equivalence_scp_orig_restore
+
+- name: Khôi phục /usr/bin/scp gốc
+  ansible.builtin.command: mv -f /usr/bin/scp.orig /usr/bin/scp
+  when: ssh_equivalence_scp_orig_restore.stat.exists
+  changed_when: true

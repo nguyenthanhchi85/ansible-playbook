@@ -1,0 +1,37 @@
+---
+# Chạy với serial: 1 -> node 1 xong mới tới node 2 (bắt buộc với root.sh)
+- name: Kiểm tra orainstRoot.sh đã chạy chưa
+  ansible.builtin.stat:
+    path: /etc/oraInst.loc
+  register: grid_root_orainst_loc
+
+- name: Chạy orainstRoot.sh
+  ansible.builtin.command: "{{ oracle_inventory }}/orainstRoot.sh"
+  when: not grid_root_orainst_loc.stat.exists
+  changed_when: true
+
+- name: Kiểm tra root.sh của Grid đã chạy chưa
+  ansible.builtin.stat:
+    path: /etc/oracle/olr.loc
+  register: grid_root_olr
+
+- name: Chạy root.sh của Grid (mất 10-30 phút)
+  ansible.builtin.command: "{{ grid_home }}/root.sh"
+  register: grid_root_sh
+  when: not grid_root_olr.stat.exists
+  changed_when: true
+  async: 3600
+  poll: 30
+
+- name: Log root.sh
+  ansible.builtin.debug:
+    var: grid_root_sh.stdout_lines
+  when: grid_root_sh.stdout_lines is defined
+
+- name: Kiểm tra Clusterware chạy trên node
+  ansible.builtin.command: "{{ grid_home }}/bin/crsctl check crs"
+  register: grid_root_crs_check
+  changed_when: false
+  retries: 10
+  delay: 30
+  until: grid_root_crs_check.rc == 0 and grid_root_crs_check.stdout is search('Cluster Ready Services is online')

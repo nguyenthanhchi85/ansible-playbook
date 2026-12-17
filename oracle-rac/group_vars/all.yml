@@ -1,0 +1,149 @@
+---
+# ===========================================================================
+# Mạng & tên
+# ===========================================================================
+rac_domain: localdomain
+rac_cluster_name: rac-cluster
+
+public_interface: ens192           # card mạng public (giống nhau trên 2 node)
+public_subnet: 192.168.56.0
+private_interface: ens224          # card mạng interconnect
+private_subnet: 10.10.10.0
+
+# SCAN: nên khai báo trên DNS với 3 IP (round-robin).
+# Nếu không có DNS, đặt scan_in_etc_hosts: true (chỉ dùng IP đầu tiên, cluvfy sẽ cảnh báo).
+scan_name: rac-scan
+scan_port: 1521
+scan_ips:
+  - 192.168.56.31
+  - 192.168.56.32
+  - 192.168.56.33
+scan_in_etc_hosts: true
+
+# ===========================================================================
+# Bộ cài Oracle (KHÔNG có trong repo, tải từ edelivery.oracle.com / MOS)
+# ===========================================================================
+# true: copy file từ máy chạy Ansible (oracle_media_local_dir) sang node 1
+# false: file đã có sẵn trên node 1 tại oracle_stage_dir (vd. mount NFS)
+oracle_media_copy_from_controller: true
+oracle_media_local_dir: "{{ playbook_dir }}/media"
+oracle_stage_dir: /u01/stage
+
+grid_zip: LINUX.X64_193000_grid_home.zip
+db_zip: LINUX.X64_193000_db_home.zip
+
+# Release Update (khuyến nghị >= 19.7 cho Oracle Linux 8). Để trống nếu không dùng.
+# Ví dụ: ru_zip: p36916690_190000_Linux-x86-64.zip, ru_patch_id: "36916690"
+opatch_zip: ""                     # p6880880_190000_Linux-x86-64.zip
+ru_zip: ""
+ru_patch_id: ""
+
+# Bộ cài 19.3 gốc cần biến này để chạy trên OL8 (không cần khi có RU >= 19.7)
+oracle_cv_assume_distid: "{{ 'OL7' if ru_zip | length == 0 else '' }}"
+
+# OpenSSH trên OL8 làm installer 19.3 báo lỗi INS-06006 khi kiểm tra SSH.
+# Bật để tạm thay /usr/bin/scp bằng wrapper "scp -T" trong lúc cài.
+oracle_scp_workaround: true
+
+# ===========================================================================
+# User, group, thư mục
+# ===========================================================================
+oracle_groups:
+  - { name: oinstall, gid: 54321 }
+  - { name: dba, gid: 54322 }
+  - { name: oper, gid: 54323 }
+  - { name: backupdba, gid: 54324 }
+  - { name: dgdba, gid: 54325 }
+  - { name: kmdba, gid: 54326 }
+  - { name: asmdba, gid: 54327 }
+  - { name: asmoper, gid: 54328 }
+  - { name: asmadmin, gid: 54329 }
+  - { name: racdba, gid: 54330 }
+
+grid_user: grid
+grid_uid: 54331
+grid_user_groups: [asmadmin, asmdba, asmoper, dba, racdba]
+
+oracle_user: oracle
+oracle_uid: 54321
+oracle_user_groups: [dba, oper, backupdba, dgdba, kmdba, racdba, asmdba]
+
+oracle_inventory: /u01/app/oraInventory
+grid_base: /u01/app/grid
+grid_home: /u01/app/19.0.0/grid
+oracle_base: /u01/app/oracle
+db_home: /u01/app/oracle/product/19.0.0/dbhome_1
+
+# ===========================================================================
+# ASM disk (đĩa dùng chung, map bằng udev theo ID_SERIAL)
+# ===========================================================================
+# Mỗi disk khai báo "device" (đường dẫn trên node 1, dùng để tự lấy ID_SERIAL)
+# hoặc khai báo thẳng "serial". VMware cần disk.EnableUUID=TRUE.
+asm_disk_dir: /dev/oracleasm/disks
+asm_disks:
+  - { name: CRS1, device: /dev/sdb }
+  - { name: CRS2, device: /dev/sdc }
+  - { name: CRS3, device: /dev/sdd }
+  - { name: DATA1, device: /dev/sde }
+  - { name: FRA1, device: /dev/sdf }
+
+# Xoá header 100MB đầu của các disk ASM trước khi cài Grid (CẨN THẬN: mất dữ liệu)
+asm_wipe_disks: false
+
+# Disk group chứa OCR/Voting, tạo trong lúc cài Grid.
+# NORMAL cần 3 disk, EXTERNAL cần 1 disk.
+asm_crs_diskgroup:
+  name: CRS
+  redundancy: NORMAL
+  au_size: 4
+  disks: [CRS1, CRS2, CRS3]
+
+# Disk group tạo thêm bằng asmca sau khi cài Grid
+asm_extra_diskgroups:
+  - { name: DATA, redundancy: EXTERNAL, au_size: 4, disks: [DATA1] }
+  - { name: FRA, redundancy: EXTERNAL, au_size: 4, disks: [FRA1] }
+
+asm_compatible: "19.0.0.0.0"
+
+# ===========================================================================
+# Database (dbca)
+# ===========================================================================
+db_create: true
+db_name: ORCL                      # gdbName, tối đa 8 ký tự
+db_container: true
+db_pdb_name: PDB1
+db_charset: AL32UTF8
+db_ncharset: AL16UTF16
+db_total_memory_mb: 4096           # SGA + PGA
+db_data_diskgroup: DATA
+db_reco_diskgroup: FRA
+db_reco_size: 20G
+db_archivelog: true
+
+# ===========================================================================
+# Mật khẩu: BẮT BUỘC thay đổi, nên mã hoá bằng ansible-vault.
+# Oracle yêu cầu >= 8 ký tự, có chữ hoa, chữ thường và số.
+# ===========================================================================
+asm_sys_password: "CHANGE_ME"
+asm_monitor_password: "CHANGE_ME"
+db_sys_password: "CHANGE_ME"
+db_system_password: "CHANGE_ME"
+db_pdbadmin_password: "CHANGE_ME"
+
+# ===========================================================================
+# OS
+# ===========================================================================
+os_disable_firewalld: true
+os_selinux_state: permissive
+os_disable_thp: true
+os_timezone: Asia/Ho_Chi_Minh
+
+# ===========================================================================
+# Biến nội bộ (thường không cần sửa)
+# ===========================================================================
+rac_first_node: "{{ groups['rac'][0] }}"
+rac_node_list: "{{ groups['rac'] | join(',') }}"
+oracle_install_env: "{{ {'CV_ASSUME_DISTID': oracle_cv_assume_distid} if oracle_cv_assume_distid | length > 0 else {} }}"
+ru_apply_arg: "{{ ('-applyRU ' ~ oracle_stage_dir ~ '/' ~ ru_patch_id) if ru_zip | length > 0 else '' }}"
+# Thời gian tối đa (giây) cho mỗi bước cài đặt dài (gridSetup, runInstaller, dbca)
+oracle_install_timeout: 7200

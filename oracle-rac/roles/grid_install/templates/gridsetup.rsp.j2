@@ -1,0 +1,87 @@
+###############################################################################
+# {{ ansible_managed }}
+# Oracle Grid Infrastructure 19c - response file cài silent (cluster 2 node)
+###############################################################################
+oracle.install.responseFileVersion=/oracle/install/rspfmt_crsinstall_response_schema_v19.0.0
+INVENTORY_LOCATION={{ oracle_inventory }}
+oracle.install.option=CRS_CONFIG
+ORACLE_BASE={{ grid_base }}
+oracle.install.asm.OSDBA=asmdba
+oracle.install.asm.OSOPER=asmoper
+oracle.install.asm.OSASM=asmadmin
+
+# SCAN
+oracle.install.crs.config.scanType=LOCAL_SCAN
+oracle.install.crs.config.SCANClientDataFile=
+oracle.install.crs.config.gpnp.scanName={{ scan_name }}
+oracle.install.crs.config.gpnp.scanPort={{ scan_port }}
+
+# Cluster
+oracle.install.crs.config.ClusterConfiguration=STANDALONE
+oracle.install.crs.config.configureAsExtendedCluster=false
+oracle.install.crs.config.memberClusterManifestFile=
+oracle.install.crs.config.clusterName={{ rac_cluster_name }}
+oracle.install.crs.config.gpnp.configureGNS=false
+oracle.install.crs.config.autoConfigureClusterNodeVIP=false
+oracle.install.crs.config.gpnp.gnsOption=
+oracle.install.crs.config.gpnp.gnsClientDataFile=
+oracle.install.crs.config.gpnp.gnsSubDomain=
+oracle.install.crs.config.gpnp.gnsVIPAddress=
+oracle.install.crs.config.sites=
+oracle.install.crs.config.clusterNodes={% for h in groups['rac'] %}{{ h }}:{{ h }}-vip:HUB{{ ',' if not loop.last }}{% endfor %}
+
+# Mạng: 1 = PUBLIC, 5 = ASM & PRIVATE
+oracle.install.crs.config.networkInterfaceList={{ public_interface }}:{{ public_subnet }}:1,{{ private_interface }}:{{ private_subnet }}:5
+
+# Không cài Grid Infrastructure Management Repository (GIMR)
+oracle.install.crs.configureGIMR=false
+oracle.install.asm.configureGIMRDataDG=false
+
+# Lưu trữ: Flex ASM
+oracle.install.crs.config.storageOption=FLEX_ASM_STORAGE
+oracle.install.crs.config.sharedFileSystemStorage.votingDiskLocations=
+oracle.install.crs.config.sharedFileSystemStorage.ocrLocations=
+oracle.install.crs.config.useIPMI=false
+oracle.install.crs.config.ipmi.bmcUsername=
+oracle.install.crs.config.ipmi.bmcPassword=
+
+# ASM
+oracle.install.asm.SYSASMPassword={{ asm_sys_password }}
+oracle.install.asm.diskGroup.name={{ asm_crs_diskgroup.name }}
+oracle.install.asm.diskGroup.redundancy={{ asm_crs_diskgroup.redundancy }}
+oracle.install.asm.diskGroup.AUSize={{ asm_crs_diskgroup.au_size }}
+oracle.install.asm.diskGroup.FailureGroups=
+oracle.install.asm.diskGroup.disksWithFailureGroupNames={% for d in asm_crs_diskgroup.disks %}{{ asm_disk_dir }}/{{ d }},{{ ',' if not loop.last }}{% endfor %}
+
+oracle.install.asm.diskGroup.disks={% for d in asm_crs_diskgroup.disks %}{{ asm_disk_dir }}/{{ d }}{{ ',' if not loop.last }}{% endfor %}
+
+oracle.install.asm.diskGroup.quorumFailureGroupNames=
+oracle.install.asm.diskGroup.diskDiscoveryString={{ asm_disk_dir }}/*
+oracle.install.asm.monitorPassword={{ asm_monitor_password }}
+oracle.install.asm.gimrDG.name=
+oracle.install.asm.gimrDG.redundancy=
+oracle.install.asm.gimrDG.AUSize=1
+oracle.install.asm.gimrDG.FailureGroups=
+oracle.install.asm.gimrDG.disksWithFailureGroupNames=
+oracle.install.asm.gimrDG.disks=
+oracle.install.asm.gimrDG.quorumFailureGroupNames=
+oracle.install.asm.configureAFD=false
+
+oracle.install.crs.configureRHPS=false
+oracle.install.crs.config.ignoreDownNodes=false
+
+# Không tích hợp Enterprise Manager
+oracle.install.config.managementOption=NONE
+oracle.install.config.omsHost=
+oracle.install.config.omsPort=0
+oracle.install.config.emAdminUser=
+oracle.install.config.emAdminPassword=
+
+# Root scripts do Ansible chạy lần lượt từng node
+oracle.install.crs.rootconfig.executeRootScript=false
+oracle.install.crs.rootconfig.configMethod=
+oracle.install.crs.rootconfig.sudoPath=
+oracle.install.crs.rootconfig.sudoUserName=
+oracle.install.crs.config.batchinfo=
+oracle.install.crs.app.applicationAddress=
+oracle.install.crs.deleteNode.nodes=

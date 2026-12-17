@@ -1,0 +1,62 @@
+###############################################################################
+# {{ ansible_managed }}
+# DBCA 19c - tạo RAC database trên ASM
+###############################################################################
+responseFileVersion=/oracle/assistance/rspfmt_dbca_response_schema_v19.0.0
+gdbName={{ db_name }}
+sid={{ db_name }}
+databaseConfigType=RAC
+RACOneNodeServiceName=
+policyManaged=false
+createServerPool=false
+serverPoolName=
+cardinality=
+force=false
+pqPoolName=
+pqCardinality=
+createAsContainerDatabase={{ db_container | bool | lower }}
+numberOfPDBs={{ 1 if db_container | bool else 0 }}
+pdbName={{ db_pdb_name if db_container | bool else '' }}
+useLocalUndoForPDBs=true
+pdbAdminPassword={{ db_pdbadmin_password if db_container | bool else '' }}
+nodelist={{ rac_node_list }}
+templateName=General_Purpose.dbc
+sysPassword={{ db_sys_password }}
+systemPassword={{ db_system_password }}
+oracleHomeUserPassword=
+emConfiguration=NONE
+emExpressPort=
+runCVUChecks=FALSE
+dbsnmpPassword=
+omsHost=
+omsPort=0
+emUser=
+emPassword=
+dvConfiguration=false
+dvUserName=
+dvUserPassword=
+dvAccountManagerName=
+dvAccountManagerPassword=
+olsConfiguration=false
+datafileJarLocation={ORACLE_HOME}/assistants/dbca/templates/
+datafileDestination=+{{ db_data_diskgroup }}/{DB_UNIQUE_NAME}/
+recoveryAreaDestination=+{{ db_reco_diskgroup }}
+storageType=ASM
+diskGroupName=+{{ db_data_diskgroup }}/{DB_UNIQUE_NAME}/
+asmsnmpPassword=
+recoveryGroupName=+{{ db_reco_diskgroup }}
+characterSet={{ db_charset }}
+nationalCharacterSet={{ db_ncharset }}
+registerWithDirService=false
+dirServiceUserName=
+dirServicePassword=
+walletPassword=
+listeners=LISTENER
+variablesFile=
+variables=
+initParams=db_recovery_file_dest_size={{ db_reco_size }},processes=640
+sampleSchema=false
+memoryPercentage=
+databaseType=MULTIPURPOSE
+automaticMemoryManagement=false
+totalMemory={{ db_total_memory_mb }}

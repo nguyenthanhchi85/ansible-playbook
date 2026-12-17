@@ -1,0 +1,140 @@
+---
+- name: Kiểm tra Grid home đã có trong oraInventory chưa
+  ansible.builtin.command: grep -q 'LOC="{{ grid_home }}"' {{ oracle_inventory }}/ContentsXML/inventory.xml
+  register: grid_install_in_inventory
+  changed_when: false
+  failed_when: false
+  run_once: true
+  delegate_to: "{{ rac_first_node }}"
+
+- name: Chuẩn bị bộ cài Grid trên node 1
+  when:
+    - inventory_hostname == rac_first_node
+    - grid_install_in_inventory.rc != 0
+  block:
+    - name: Tạo thư mục stage
+      ansible.builtin.file:
+        path: "{{ oracle_stage_dir }}"
+        state: directory
+        owner: "{{ grid_user }}"
+        group: oinstall
+        mode: "0775"
+
+    - name: Copy bộ cài Grid / OPatch / RU từ máy điều khiển
+      ansible.builtin.copy:
+        src: "{{ oracle_media_local_dir }}/{{ item }}"
+        dest: "{{ oracle_stage_dir }}/{{ item }}"
+        owner: "{{ grid_user }}"
+        group: oinstall
+        mode: "0644"
+      loop: "{{ [grid_zip, opatch_zip, ru_zip] | select | list }}"
+      when: oracle_media_copy_from_controller | bool
+
+    - name: Giải nén Grid vào Grid home (image-based install)
+      ansible.builtin.unarchive:
+        src: "{{ oracle_stage_dir }}/{{ grid_zip }}"
+        dest: "{{ grid_home }}"
+        remote_src: true
+        creates: "{{ grid_home }}/gridSetup.sh"
+      become: true
+      become_user: "{{ grid_user }}"
+
+    - name: Cập nhật OPatch trong Grid home
+      ansible.builtin.shell: |
+        set -e
+        rm -rf {{ grid_home }}/OPatch
+        unzip -q -o {{ oracle_stage_dir }}/{{ opatch_zip }} -d {{ grid_home }}
+      become: true
+      become_user: "{{ grid_user }}"
+      changed_when: true
+      when: opatch_zip | length > 0
+
+    - name: Giải nén Release Update
+      ansible.builtin.unarchive:
+        src: "{{ oracle_stage_dir }}/{{ ru_zip }}"
+        dest: "{{ oracle_stage_dir }}"
+        remote_src: true
+        creates: "{{ oracle_stage_dir }}/{{ ru_patch_id }}"
+      become: true
+      become_user: "{{ grid_user }}"
+      when: ru_zip | length > 0
+
+    - name: Tìm gói cvuqdisk
+      ansible.builtin.find:
+        paths: "{{ grid_home }}/cv/rpm"
+        patterns: "cvuqdisk-*.rpm"
+      register: grid_install_cvuqdisk_rpm
+
+    - name: Lấy gói cvuqdisk về máy điều khiển
+      ansible.builtin.fetch:
+        src: "{{ grid_install_cvuqdisk_rpm.files[0].path }}"
+        dest: "{{ playbook_dir }}/.cache/cvuqdisk.rpm"
+        flat: true
+
+- name: Cài cvuqdisk trên tất cả node
+  when: grid_install_in_inventory.rc != 0
+  block:
+    - name: Copy gói cvuqdisk
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/.cache/cvuqdisk.rpm"
+        dest: /tmp/cvuqdisk.rpm
+        mode: "0644"
+
+    - name: Cài cvuqdisk
+      ansible.builtin.dnf:
+        name: /tmp/cvuqdisk.rpm
+        state: present
+        disable_gpg_check: true
+      environment:
+        CVUQDISK_GRP: oinstall
+
+- name: Cài Grid Infrastructure trên node 1
+  when:
+    - inventory_hostname == rac_first_node
+    - grid_install_in_inventory.rc != 0
+  block:
+    - name: Ghi response file cài Grid
+      ansible.builtin.template:
+        src: gridsetup.rsp.j2
+        dest: "{{ oracle_stage_dir }}/gridsetup.rsp"
+        owner: "{{ grid_user }}"
+        group: oinstall
+        mode: "0600"
+      no_log: true
+
+    - name: Chạy cluvfy kiểm tra trước khi cài (chỉ để tham khảo)
+      ansible.builtin.shell: >
+        {{ grid_home }}/runcluvfy.sh stage -pre crsinst -n {{ rac_node_list }} -verbose
+        > {{ oracle_stage_dir }}/cluvfy_pre_crsinst.log 2>&1
+      become: true
+      become_user: "{{ grid_user }}"
+      environment: "{{ oracle_install_env }}"
+      register: grid_install_cluvfy
+      changed_when: false
+      failed_when: false
+      async: 1800
+      poll: 15
+
+    - name: Thông báo kết quả cluvfy
+      ansible.builtin.debug:
+        msg: >-
+          cluvfy kết thúc với mã {{ grid_install_cluvfy.rc | default('?') }}.
+          Xem chi tiết tại {{ oracle_stage_dir }}/cluvfy_pre_crsinst.log trên {{ rac_first_node }}.
+
+    - name: Chạy gridSetup.sh -silent
+      ansible.builtin.command: >
+        {{ grid_home }}/gridSetup.sh -silent -ignorePrereqFailure
+        -responseFile {{ oracle_stage_dir }}/gridsetup.rsp {{ ru_apply_arg }}
+      become: true
+      become_user: "{{ grid_user }}"
+      environment: "{{ oracle_install_env }}"
+      register: grid_install_setup
+      changed_when: true
+      # 6 = thành công nhưng có cảnh báo prereq
+      failed_when: grid_install_setup.rc not in [0, 6]
+      async: "{{ oracle_install_timeout }}"
+      poll: 30
+
+    - name: Kết quả gridSetup.sh
+      ansible.builtin.debug:
+        var: grid_install_setup.stdout_lines

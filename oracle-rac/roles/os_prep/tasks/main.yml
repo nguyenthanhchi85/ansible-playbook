@@ -1,0 +1,215 @@
+---
+- name: Đặt hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}.{{ rac_domain }}"
+
+- name: Đặt timezone
+  community.general.timezone:
+    name: "{{ os_timezone }}"
+
+- name: Ghi /etc/hosts (public, private, VIP, SCAN)
+  ansible.builtin.template:
+    src: hosts.j2
+    dest: /etc/hosts
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+
+- name: Cài oracle-database-preinstall-19c (Oracle Linux)
+  ansible.builtin.dnf:
+    name: oracle-database-preinstall-19c
+    state: present
+  when: ansible_distribution == "OracleLinux"
+
+- name: Cài các gói cần cho Grid/Database 19c
+  ansible.builtin.dnf:
+    name:
+      - bc
+      - binutils
+      - chrony
+      - elfutils-libelf
+      - elfutils-libelf-devel
+      - fontconfig-devel
+      - glibc
+      - glibc-devel
+      - ksh
+      - libaio
+      - libaio-devel
+      - libX11
+      - libXau
+      - libXi
+      - libXrender
+      - libXtst
+      - libgcc
+      - libibverbs
+      - libnsl
+      - libnsl2
+      - librdmacm
+      - libstdc++
+      - libstdc++-devel
+      - libxcb
+      - make
+      - net-tools
+      - nfs-utils
+      - policycoreutils
+      - policycoreutils-python-utils
+      - psmisc
+      - smartmontools
+      - sysstat
+      - tar
+      - unzip
+    state: present
+
+- name: Tạo group Oracle
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    gid: "{{ item.gid }}"
+    state: present
+  loop: "{{ oracle_groups }}"
+
+- name: Tạo user grid
+  ansible.builtin.user:
+    name: "{{ grid_user }}"
+    uid: "{{ grid_uid }}"
+    group: oinstall
+    groups: "{{ grid_user_groups }}"
+    append: true
+    shell: /bin/bash
+
+- name: Tạo user oracle
+  ansible.builtin.user:
+    name: "{{ oracle_user }}"
+    uid: "{{ oracle_uid }}"
+    group: oinstall
+    groups: "{{ oracle_user_groups }}"
+    append: true
+    shell: /bin/bash
+
+- name: Tham số kernel
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/98-oracle.conf
+    reload: true
+  loop: "{{ os_sysctl | dict2items }}"
+  vars:
+    os_shmmax: "{{ (ansible_memtotal_mb * 1024 * 1024 * 0.5) | int }}"
+    os_sysctl:
+      fs.file-max: 6815744
+      fs.aio-max-nr: 1048576
+      kernel.sem: "250 32000 100 128"
+      kernel.shmmni: 4096
+      kernel.shmmax: "{{ os_shmmax }}"
+      kernel.shmall: "{{ (os_shmmax | int / 4096) | int }}"
+      kernel.panic_on_oops: 1
+      net.core.rmem_default: 262144
+      net.core.rmem_max: 4194304
+      net.core.wmem_default: 262144
+      net.core.wmem_max: 1048576
+      net.ipv4.ip_local_port_range: "9000 65500"
+      net.ipv4.conf.all.rp_filter: 2
+      net.ipv4.conf.default.rp_filter: 2
+
+- name: Giới hạn tài nguyên cho grid và oracle
+  ansible.builtin.template:
+    src: limits.conf.j2
+    dest: /etc/security/limits.d/99-oracle-grid.conf
+    mode: "0644"
+
+- name: Tắt zeroconf (169.254.x.x) theo khuyến nghị của Oracle
+  ansible.builtin.lineinfile:
+    path: /etc/sysconfig/network
+    regexp: "^NOZEROCONF="
+    line: NOZEROCONF=yes
+    create: true
+    mode: "0644"
+
+- name: Tắt avahi-daemon
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [avahi-daemon.socket, avahi-daemon.service]
+  failed_when: false
+
+- name: Bật chronyd (đồng bộ thời gian giữa các node)
+  ansible.builtin.systemd_service:
+    name: chronyd
+    state: started
+    enabled: true
+
+- name: Tắt firewalld
+  ansible.builtin.systemd_service:
+    name: firewalld
+    state: stopped
+    enabled: false
+  when: os_disable_firewalld | bool
+  failed_when: false
+
+- name: Đặt SELinux
+  ansible.posix.selinux:
+    policy: targeted
+    state: "{{ os_selinux_state }}"
+
+- name: Tắt Transparent HugePages khi boot
+  ansible.builtin.command: grubby --update-kernel=ALL --args="transparent_hugepage=never"
+  register: os_prep_grubby
+  changed_when: true
+  when:
+    - os_disable_thp | bool
+    - "'transparent_hugepage=never' not in ansible_cmdline | default({}) | to_json"
+
+- name: Tắt Transparent HugePages ngay
+  ansible.builtin.shell: |
+    set -e
+    for f in /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag; do
+      if [ -f "$f" ] && ! grep -q '\[never\]' "$f"; then echo never > "$f"; echo changed; fi
+    done
+  register: os_prep_thp_now
+  changed_when: "'changed' in os_prep_thp_now.stdout"
+  when: os_disable_thp | bool
+
+# Sau root.sh, Grid home và các thư mục cha thuộc root; không được đổi lại
+# owner khi chạy playbook lần sau, nên chỉ tạo thư mục khi Grid chưa cấu hình.
+- name: Kiểm tra Grid đã cấu hình trên node chưa
+  ansible.builtin.stat:
+    path: /etc/oracle/olr.loc
+  register: os_prep_olr_loc
+
+- name: Tạo thư mục Oracle
+  when: not os_prep_olr_loc.stat.exists
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: oinstall
+    mode: "0775"
+  loop:
+    - { path: /u01, owner: "{{ grid_user }}" }
+    - { path: /u01/app, owner: "{{ grid_user }}" }
+    - { path: "{{ oracle_inventory }}", owner: "{{ grid_user }}" }
+    - { path: "{{ grid_base }}", owner: "{{ grid_user }}" }
+    - { path: "{{ grid_home }}", owner: "{{ grid_user }}" }
+    - { path: "{{ oracle_base }}", owner: "{{ oracle_user }}" }
+    - { path: "{{ db_home }}", owner: "{{ oracle_user }}" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Biến môi trường cho user grid và oracle
+  ansible.builtin.template:
+    src: bash_profile.j2
+    dest: "/home/{{ item.user }}/.bash_profile"
+    owner: "{{ item.user }}"
+    group: oinstall
+    mode: "0644"
+  loop:
+    - { user: "{{ grid_user }}", base: "{{ grid_base }}", home: "{{ grid_home }}", sid: "+ASM{{ groups['rac'].index(inventory_hostname) + 1 }}" }
+    - { user: "{{ oracle_user }}", base: "{{ oracle_base }}", home: "{{ db_home }}", sid: "{{ db_name }}{{ groups['rac'].index(inventory_hostname) + 1 }}" }
+  loop_control:
+    label: "{{ item.user }}"
+
+- name: Nhắc reboot nếu vừa đổi tham số kernel boot
+  ansible.builtin.debug:
+    msg: "Đã thêm transparent_hugepage=never vào kernel cmdline; sẽ có hiệu lực sau lần reboot tới."
+  when: os_prep_grubby.rc is defined

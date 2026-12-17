@@ -1,0 +1,75 @@
+---
+# Map disk dùng chung thành /dev/oracleasm/disks/<NAME> bằng udev (theo ID_SERIAL),
+# owner grid:asmadmin, giống nhau trên cả 2 node.
+- name: Lấy ID_SERIAL của disk trên node 1 (với disk khai báo "device")
+  ansible.builtin.command: "udevadm info --query=property --name={{ item.device }}"
+  register: asm_disks_udev_info
+  changed_when: false
+  loop: "{{ asm_disks | selectattr('serial', 'undefined') | list }}"
+  loop_control:
+    label: "{{ item.name }} -> {{ item.device }}"
+  delegate_to: "{{ groups['rac'][0] }}"
+  run_once: true
+
+- name: Bắt đầu danh sách disk từ các disk đã khai báo serial
+  ansible.builtin.set_fact:
+    asm_disks_resolved: "{{ asm_disks | selectattr('serial', 'defined') | list }}"
+
+- name: Thêm các disk lấy serial từ udev
+  ansible.builtin.set_fact:
+    asm_disks_resolved: "{{ asm_disks_resolved + [{'name': item.item.name, 'serial': asm_disks_serial}] }}"
+  vars:
+    asm_disks_serial: "{{ item.stdout_lines | select('match', '^ID_SERIAL=') | first | default('') | regex_replace('^ID_SERIAL=', '') }}"
+  loop: "{{ asm_disks_udev_info.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Kiểm tra mọi disk đều có serial
+  ansible.builtin.assert:
+    that: item.serial | length > 0
+    fail_msg: "Không lấy được ID_SERIAL cho disk {{ item.name }}. Với VMware cần disk.EnableUUID=TRUE, hoặc khai báo 'serial' trong asm_disks."
+  loop: "{{ asm_disks_resolved }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Ghi udev rule cho ASM disk
+  ansible.builtin.template:
+    src: 99-oracle-asmdevices.rules.j2
+    dest: /etc/udev/rules.d/99-oracle-asmdevices.rules
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload udev
+
+- name: Áp dụng udev rule ngay
+  ansible.builtin.meta: flush_handlers
+
+- name: Kiểm tra các ASM disk đã xuất hiện, đúng owner
+  ansible.builtin.stat:
+    path: "{{ asm_disk_dir }}/{{ item.name }}"
+    follow: true
+  register: asm_disks_disk_stat
+  loop: "{{ asm_disks_resolved }}"
+  loop_control:
+    label: "{{ item.name }}"
+  failed_when: >-
+    not asm_disks_disk_stat.stat.exists or
+    asm_disks_disk_stat.stat.pw_name != grid_user or
+    asm_disks_disk_stat.stat.gr_name != 'asmadmin'
+
+- name: Kiểm tra Grid đã cài chưa (trước khi xoá header disk)
+  ansible.builtin.stat:
+    path: /etc/oracle/olr.loc
+  register: asm_disks_olr_loc
+  when: asm_wipe_disks | bool
+
+- name: Xoá header disk ASM (asm_wipe_disks=true)
+  ansible.builtin.command: "dd if=/dev/zero of={{ asm_disk_dir }}/{{ item.name }} bs=1M count=100 oflag=direct"
+  loop: "{{ asm_disks_resolved }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  run_once: true
+  when:
+    - asm_wipe_disks | bool
+    - not asm_disks_olr_loc.stat.exists
