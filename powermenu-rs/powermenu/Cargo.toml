@@ -1,0 +1,9 @@
+[package]
+name = "powermenu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pm-common.workspace = true
+windows-sys.workspace = true
